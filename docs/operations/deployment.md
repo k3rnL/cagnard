@@ -53,6 +53,10 @@ The chart creates separate frontend and backend Deployments and Services. Backen
 
 Production deployments usually mount secret-bearing HOCON from an existing Secret or external-secret-managed volume. Keep the chart version and both image tags pinned to a tested release.
 
+The backend reads configuration at startup. When a Helm upgrade changes the inline ConfigMap data, the chart updates the `checksum/cagnard-config` pod annotation and Kubernetes rolls out the backend. Let active transfers finish before upgrading.
+
+If you update an external ConfigMap, Secret, or volume in place, restart the backend to load the new configuration. For a release named `cagnard`, run `kubectl rollout restart deployment/cagnard-backend`.
+
 The chart can route `/api` to the backend through one Ingress when `ingress.routeApiToBackend` is enabled. Terminate TLS at the ingress and set `auth.session.secureCookies = true`.
 
 ## Filesystem Storage

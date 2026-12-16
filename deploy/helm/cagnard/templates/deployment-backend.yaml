@@ -16,7 +16,12 @@ spec:
       labels:
         {{- include "cagnard.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: backend
-      {{- with .Values.backend.podAnnotations }}
+      {{- $annotations := deepCopy (default dict .Values.backend.podAnnotations) }}
+      {{- $configMap := include (print $.Template.BasePath "/configmap-backend.yaml") . | fromYaml }}
+      {{- with $configMap.data }}
+      {{- $_ := set $annotations "checksum/cagnard-config" (toJson . | sha256sum) }}
+      {{- end }}
+      {{- with $annotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
