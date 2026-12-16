@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -155,8 +156,10 @@ func (s *Server) appearance(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, HealthResponse{
-		Status:          "ok",
-		Stateless:       true,
+		Status: "ok",
+		Stateless: !slices.ContainsFunc(s.cfg.Auth.Providers, func(p config.AuthProviderConfig) bool {
+			return p.Enabled && p.Type == "oidc" && p.RefreshEnabled
+		}),
 		Providers:       len(s.cfg.Providers),
 		ConfiguredUsers: s.cfg.StaticUserCount(),
 	})
@@ -197,11 +200,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeAuthFailure(w, failure)
 		return
 	}
+	s.resolver.ForgetSession(r)
 	w.Header().Set("Set-Cookie", s.resolver.SessionCookie(token))
 	writeJSON(w, http.StatusOK, LoginResponse{Session: s.sessionFor(resolved)})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.resolver.ForgetSession(r)
 	w.Header().Add("Set-Cookie", s.resolver.ClearSessionCookie())
 	w.Header().Add("Set-Cookie", s.resolver.ClearTransactionCookie())
 	writeJSON(w, http.StatusOK, LogoutResponse{Success: true})
@@ -638,6 +643,8 @@ func writeAPIError(w http.ResponseWriter, status int, err APIError) {
 
 func statusForError(code string) int {
 	switch code {
+	case "provider_unavailable":
+		return http.StatusServiceUnavailable
 	case "unauthorized", "authentication_failed", "authentication_disabled", "invalid_session", "session_expired", "invalid_token", "untrusted_issuer":
 		return http.StatusUnauthorized
 	default:

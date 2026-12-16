@@ -24,18 +24,18 @@ Only public profile fields (`id`, `providerId`, `subject`, `displayName`, `group
 | Field | Meaning |
 | --- | --- |
 | `auth.session.key` | Required standard-base64 encoding of 32 random bytes. Generate with `openssl rand -base64 32`; inject through a required secret substitution. |
-| `ttlSeconds` | Absolute lifetime, default 3,600 seconds; valid range 1–86,400. An OIDC session also ends no later than its ID token expiry. |
+| `ttlSeconds` | Absolute lifetime, default 3,600 seconds; valid range 1–86,400. OIDC evidence expires with its ID token. Optional renewal can replace the evidence within this lifetime. |
 | `secureCookies` | Defaults to `true`. Disabling it requires explicit loopback configuration. |
 
 Production cookies use `__Host-Cagnard-Session-v2`, Path `/`, HttpOnly, Secure, and SameSite=Lax. Local HTTP uses `Cagnard-Session-v2`. Names are fixed. Authentication and AES encryption use the pinned `gorilla/securecookie` implementation and independently derived purpose keys. Session, OIDC-transaction, identity-revision, and pagination keys are distinct. Legacy cookies are not accepted.
 
-The encoded cookie is limited to 3,500 bytes. Its version, issue/expiry times, provider, subject, and configuration revision are checked. Static evidence includes a protected password-verifier revision; every request looks up the enabled current user and groups. OIDC evidence retains only display name and configured mapping claims, never an access token, refresh token, or complete ID token.
+The encoded cookie is limited to 3,500 bytes. Its version, issue/expiry times, provider, subject, and configuration revision are checked. Static evidence includes a protected password-verifier revision; every request looks up the enabled current user and groups. OIDC evidence contains the display name and selected mapping claims. With [automatic renewal](../guides/oidc.md#automatic-session-renewal), the cookie carries only a protected random handle. The backend keeps the refresh token separately in process memory until logout, replacement, rejection, restart or absolute expiry. Provider tokens never enter cookies or task evidence.
 
 ## Freshness and invalidation
 
-Configuration is read at startup, not hot-reloaded. After restarting with changed policy, existing valid sessions use the new bindings and group mappings. Removed/disabled static users, changed static verifiers, and disabled/removed providers invalidate sessions. Changing OIDC issuer, client ID, requested scopes, selected claim paths, or `trustAllCertificates` requires fresh sign-in.
+Configuration is read at startup, not hot-reloaded. After restarting with changed policy, existing valid sessions use the new bindings and group mappings. Removed/disabled static users, changed static verifiers, and disabled/removed providers invalidate sessions. Changing OIDC issuer, client ID, requested scopes, selected claim paths, `refreshEnabled` or `trustAllCertificates` requires fresh sign-in.
 
-OIDC membership is a snapshot. A membership removal at the IdP does not immediately revoke a Cagnard cookie; the change becomes visible at the next login, bounded by absolute expiry. There is no silent refresh or sliding session extension. Changing local mapping values can reinterpret an existing selected claim snapshot; adding a new claim path invalidates that evidence.
+OIDC membership is a snapshot. Cagnard reads new membership on successful sign-in or renewal. Renewal never moves the absolute expiry set at login. Changing local mapping values can reinterpret an existing selected claim snapshot; adding a new claim path invalidates that evidence.
 
 Rotating the shared session key invalidates all cookies and pagination references. Replicas serving the same deployment need matching configuration and key material. Tasks remain process-local; see [task durability](../architecture/tasks.md#configuration-and-durability).
 
@@ -44,9 +44,9 @@ Rotating the shared session key invalidates all cookies and pagination reference
 | Change | Effect |
 | --- | --- |
 | Role actions, bindings, or static group membership | After backend restart; a still-valid cookie uses the new policy. |
-| OIDC group membership at the IdP | Next successful OIDC login; the current snapshot lasts until its absolute expiry. |
+| OIDC group membership at the IdP | Next successful renewal or login. Expired evidence cannot authorize requests. |
 | Change a static password verifier or disable a user/provider | After restart; affected existing sessions are rejected. |
-| OIDC issuer, client ID, scopes, selected claim paths, or `trustAllCertificates` | After restart; affected users must sign in again. |
+| OIDC issuer, client ID, scopes, selected claim paths, `refreshEnabled` or `trustAllCertificates` | After restart; affected users must sign in again. |
 | Shared session key | After restart on every replica; all sessions are invalidated. |
 | Local logout | This browser loses its Cagnard session; the IdP session and already accepted server tasks are not revoked. |
 
@@ -60,7 +60,7 @@ Deleting a cookie is not server-side revocation. Authorization-code single use i
 
 ## Logout and execution context
 
-Logout clears this browser's Cagnard cookies. It does not sign out of the IdP, revoke copied cookies, or cancel already accepted server tasks. The frontend clears private views, selection, pasteboard, task state, uploads, and analytical workers. A 401 performs the same private-state cleanup; a 403 keeps the login.
+Logout clears the browser cookies and drops the corresponding local renewal grant. Copies of a renewable handle then stop working. Stateless cookies remain valid until expiry. The IdP session and already accepted tasks are unaffected. The frontend clears private views, selection, pasteboard, task state, uploads, and analytical workers. A 401 performs the same private-state cleanup; a 403 keeps the login.
 
 Jobs receive verified evidence, not raw request headers, cookies, or provider tokens. Their execution context ends no later than the initiating session. New operations recheck identity and root actions; stream/watch contexts are canceled at expiry. Provider work already committed cannot be rolled back, and cancellation is cooperative.
 

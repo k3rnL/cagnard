@@ -73,6 +73,17 @@ func TestPermissionMatrixAndReadBypasses(t *testing.T) {
 		t.Fatal("zero-grant user received root")
 	}
 }
+func TestRenewalHealthAndUnavailableResponse(t *testing.T) {
+	s, _, _ := newTransferTestServer(t)
+	s.cfg.Auth.Providers = []config.AuthProviderConfig{{Type: "oidc", Enabled: true, RefreshEnabled: true}}
+	if getJSON[HealthResponse](t, s, "/api/health").Stateless {
+		t.Fatal("renewable sessions require affinity")
+	}
+	if statusForError("provider_unavailable") != 503 {
+		t.Fatal("temporary refresh failure should not trigger 401 cleanup")
+	}
+}
+
 func TestOriginChecksAndNoBearerFallback(t *testing.T) {
 	s, _, _ := newTransferTestServer(t)
 	for _, headers := range []map[string]string{{}, {"Origin": "http://evil.test", "X-Cagnard-Request": "1"}, {"Origin": s.cfg.Auth.PublicURL}} {

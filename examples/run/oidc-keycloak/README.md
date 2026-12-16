@@ -34,9 +34,9 @@ Local Alice's existing home is preserved with `storageKey = alice`. SSO Alice ha
 
 Start SSO in two tabs: the later attempt replaces the pending transaction, so the earlier callback must fail. Stop Keycloak and try SSO again: static login remains available. With cached discovery, Cagnard can still redirect you to an unavailable IdP; a fresh backend fails discovery and shows the safe SSO-unavailable message. The failure location depends on whether discovery was cached. Set a short `ttlSeconds` and restart Cagnard to exercise session/task expiry on disposable files.
 
-Local logout clears only Cagnard's cookie; Keycloak may sign the next attempt in automatically. Use Keycloak's account/admin UI or a separate browser profile to switch IdP users. The local admin console is [http://localhost:8081/admin](http://localhost:8081/admin), with `admin` and the password from `.env.example`.
+Local logout clears Cagnard's cookie and its in-memory renewal grant; Keycloak may sign the next attempt in automatically. Use Keycloak's account/admin UI or a separate browser profile to switch IdP users. The local admin console is [http://localhost:8081/admin](http://localhost:8081/admin), with `admin` and the password from `.env.example`.
 
-Session lifetime is capped by the ID token’s expiry as well as Cagnard’s TTL; see [session lifetimes](../../../docs/reference/identity-and-sessions.md#session-model). The imported client requires S256 and includes `/groups` in the ID token. Changing IdP group membership does not update an existing Cagnard snapshot; sign in again or wait for expiry. Current application bindings are evaluated after a configuration restart.
+This checkout enables [automatic renewal](../../../docs/guides/oidc.md#automatic-session-renewal) for Keycloak. The imported client requires S256 and includes `/groups` in the ID token. Sign in, change a group in Keycloak, then request a new listing after the first ID token expires. Verify that access reflects the new group without a login prompt. Restart the backend and verify that the old handle requires sign-in. To compare the default behavior, remove `refreshEnabled`, restart and sign in again.
 
 ## Stop and reset
 

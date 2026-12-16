@@ -45,7 +45,18 @@ Cagnard SHALL protect short-lived login transaction state in an authenticated-en
 - **THEN** the unsuccessful code exchange SHALL not produce another application session
 
 ### Requirement: Explicit external claim freshness
-Cagnard SHALL retain only a bounded snapshot of validated configured claims needed for group mapping and SHALL apply current application mapping/binding configuration to that snapshot. External membership changes SHALL become effective at the next sign-in and SHALL be bounded by an absolute expiry at the earlier of ID-token expiry and the configured application lifetime, defaulting to one hour. Cagnard SHALL NOT silently refresh or extend external evidence.
+Cagnard SHALL apply the current mapping and binding configuration to a bounded snapshot from a verified ID token. That evidence SHALL expire at the earlier of ID-token expiry and the original application deadline. Automatic renewal SHALL be disabled by default.
+
+#### Scenario: Opt-in OIDC renewal
+- **WHEN** a provider sets `refreshEnabled = true` and issues a refresh token for a shorter-lived ID token
+- **THEN** the backend SHALL keep the grant in bounded process memory, issue a protected opaque handle, and serialize renewal per login on demand
+- **AND** renewed ID tokens SHALL pass the original verification and identity binding checks, allowing an omitted nonce and requiring a matching nonce if present
+- **AND** renewal SHALL honor token rotation and SHALL NOT move the original application deadline or extend already accepted tasks
+
+#### Scenario: Expired or revoked grant
+- **WHEN** an exchange fails or returns invalid identity evidence
+- **THEN** expired evidence SHALL NOT authorize any operation
+- **AND** a permanent rejection, logout or process restart SHALL invalidate the renewable handle
 
 #### Scenario: Changed local binding
 - **WHEN** configuration is restarted with a changed role binding and the browser retains a valid OIDC session
@@ -53,7 +64,7 @@ Cagnard SHALL retain only a bounded snapshot of validated configured claims need
 
 #### Scenario: Changed IdP membership
 - **WHEN** the identity provider removes a user's group during an active application session
-- **THEN** Cagnard SHALL document that the existing snapshot can remain valid until expiry and SHALL require fresh authentication to obtain updated membership
+- **THEN** Cagnard SHALL replace the snapshot on the next verified renewal or sign-in and SHALL NOT keep omitted memberships
 
 #### Scenario: Oversize membership evidence
 - **WHEN** the protected session would exceed the configured implementation cookie-size bound

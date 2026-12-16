@@ -19,7 +19,7 @@ Cagnard is a self-hosted storage browser that gives Unix filesystems and S3-comp
 - **One browser across providers.** Storage roots share a normalized contract while keeping provider-specific metadata and degraded-operation notices visible.
 - **Cross-provider transfers.** A tab-synchronized pasteboard, recursive tasks, conflict resolution, streaming, progress, cancellation, and per-file detail make copy and move practical.
 - **Useful file opening.** Text, Markdown, JSON, YAML, Parquet, Avro, Arrow, NDJSON, CSV, Iceberg tables, NetCDF, diffs, logs, media, PDF, and archives open in the application with bounded or range-based reads.
-- **Stateless operation.** One HOCON file defines users, access rules, providers, accounts, roots, and appearance; no application database is required.
+- **File-based configuration.** One HOCON file defines users, access rules, providers, accounts, roots, and appearance. No application database is required. Sessions are stateless by default, with optional [OIDC renewal](docs/guides/oidc.md#automatic-session-renewal) in backend memory.
 - **Personal and shared spaces.** Users can receive one or more personal homes alongside administrator-controlled global roots.
 - **Operator-controlled appearance.** Classic and Solar palettes each include light, dark, and live system modes, with optional user overrides.
 

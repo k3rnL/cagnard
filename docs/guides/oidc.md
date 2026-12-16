@@ -112,7 +112,17 @@ The exception does not change other OIDC providers, storage TLS settings or brow
 
 Sign in with static recovery and then SSO. Compare effective permissions for equal application groups. Try an unmapped IdP user: login should succeed with no roots. Confirm denied actions keep the session, a second login attempt invalidates the older browser transaction, and an IdP outage reports an SSO failure while local login remains usable.
 
-Cagnard sessions end at the earlier of `auth.session.ttlSeconds` and ID-token expiry. A five-minute ID token therefore yields at most a five-minute Cagnard session, even with the default one-hour setting. Configure that lifetime deliberately at the IdP; there is no refresh-token flow.
+## Automatic session renewal
+
+By default, the first ID token limits the session. To keep browsing across short token lifetimes, add `refreshEnabled = true` **inside the OIDC provider** in `auth.providers`. Restart the backend and sign in again. Upgrade the backend before adding this option because older versions reject unknown fields.
+
+Use a single backend or session affinity. Only the backend that handled the callback can renew that login. A restart loses the in-memory grant and requires a new sign-in.
+
+The provider must issue a refresh token at login and a signed ID token on refresh. Use the normal authorization code flow with Keycloak. Cagnard does not request offline access automatically. Without a refresh token, the original ID-token deadline still applies.
+
+For a five-minute token, the first protected request after about four minutes and thirty seconds triggers renewal. If the browser was idle, the next request can still renew after ID-token expiry while the provider session and refresh grant remain valid. There is no background keepalive. Each renewal checks the identity again and replaces the mapped groups. The session ends at the original `auth.session.ttlSeconds` deadline even with continuous activity. Running transfers keep their original authorization deadline.
+
+### Test renewal
 
 Check short-session expiry, a new login after a membership change, local logout, and cancellation of an expiring task on disposable files. Use the browser's own network/cookie tools without copying tokens into logs or support tickets.
 
@@ -124,13 +134,15 @@ An SSO identity gets a new derived storage key. A matching email or display name
 
 | Symptom | Check |
 | --- | --- |
+| SSO ends at the first ID-token expiry | Check `refreshEnabled`, whether the provider issued a refresh token, and whether requests reach the same backend. |
+| `refresh_failed` in backend logs | Check the sanitized reason. A rejected grant or invalid ID token requires sign-in. During a temporary outage, retry after five seconds. |
 | Clicking SSO opens `/api/auth/providers/<id>/start` as a page and returns `invalid_session` | An older frontend may still be served. Deploy matching frontend/backend images and reload the browser; current SSO starts with a POST. Check Helm image overrides and any proxy cache. |
 | Mutation returns `invalid_origin` | Exact `publicUrl`, browser scheme/host/port, and reverse proxy Origin handling. |
 | SSO unavailable before redirect | Read `outcome=start_failed` in backend logs; check issuer discovery, TLS and the exact advertised issuer. For private certificates, use one of the [two methods above](#self-signed-certificates-and-private-cas). |
 | Callback fails | Registered callback URI, client secret, PKCE, signing algorithm, clock, nonce/state, and whether another tab replaced the transaction. |
 | Login succeeds with no roots | ID-token claim path/type/value, declared group, binding scope, and enabled account. |
 | Large-group users cannot sign in | Reduce selected claim data at the IdP or select a narrower claim; evidence is bounded and never silently truncated. |
-| User removed from IdP group still has access | Existing group snapshot lasts until absolute expiry or fresh login. Use a local policy change/key rotation for urgent containment. |
+| User removed from IdP group still has access | The current snapshot lasts until the next successful renewal, fresh login or expiry. Use a local policy change/key rotation for urgent containment. |
 
 ### Read the backend diagnostics
 

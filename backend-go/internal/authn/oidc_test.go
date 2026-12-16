@@ -24,17 +24,21 @@ import (
 
 type fakeLogin struct {
 	nonce, challenge string
+	refresh          string
+	omitID           bool
 	changes          map[string]any
 	wrongKey         bool
 	algorithm        jose.SignatureAlgorithm
 }
 type fakeIDP struct {
-	server *httptest.Server
-	key    *rsa.PrivateKey
-	kid    string
-	mu     sync.Mutex
-	codes  map[string]fakeLogin
-	outage bool
+	server    *httptest.Server
+	key       *rsa.PrivateKey
+	kid       string
+	mu        sync.Mutex
+	codes     map[string]fakeLogin
+	outage    bool
+	refreshes []string
+	onRefresh func()
 }
 
 func newIDP(t *testing.T) *fakeIDP {
@@ -63,15 +67,26 @@ func newIDPWithTLS(t *testing.T, useTLS bool) *fakeIDP {
 			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &f.key.PublicKey, KeyID: f.kid, Algorithm: "RS256", Use: "sig"}}})
 		case "/token":
 			r.ParseForm()
-			login, ok := f.codes[r.Form.Get("code")]
-			delete(f.codes, r.Form.Get("code"))
+			grant := r.Form.Get("grant_type")
+			grantValue := r.Form.Get("code")
+			if grant == "refresh_token" {
+				grantValue = r.Form.Get("refresh_token")
+				f.refreshes = append(f.refreshes, grantValue)
+				if f.onRefresh != nil {
+					f.onRefresh()
+				}
+			}
+			login, ok := f.codes[grantValue]
+			delete(f.codes, grantValue)
 			id, secret, hasBasic := r.BasicAuth()
 			if !hasBasic {
 				id = r.Form.Get("client_id")
 				secret = r.Form.Get("client_secret")
 			}
 			digest := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-			if !ok || id != "app" || secret != "secret" || base64.RawURLEncoding.EncodeToString(digest[:]) != login.challenge {
+			validGrant := (grant == "authorization_code" && base64.RawURLEncoding.EncodeToString(digest[:]) == login.challenge) ||
+				(grant == "refresh_token" && login.challenge == "" && grantValue != "")
+			if !ok || id != "app" || secret != "secret" || !validGrant {
 				w.WriteHeader(400)
 				json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
 				return
@@ -100,7 +115,14 @@ func newIDPWithTLS(t *testing.T, useTLS bool) *fakeIDP {
 			payload, _ := json.Marshal(claims)
 			signed, _ := signer.Sign(payload)
 			token, _ := signed.CompactSerialize()
-			json.NewEncoder(w).Encode(map[string]any{"access_token": "must-not-reach-browser", "refresh_token": "must-not-be-retained", "token_type": "Bearer", "expires_in": 3600, "id_token": token})
+			response := map[string]any{"access_token": "must-not-reach-browser", "token_type": "Bearer", "expires_in": 3600}
+			if !login.omitID {
+				response["id_token"] = token
+			}
+			if login.refresh != "" {
+				response["refresh_token"] = login.refresh
+			}
+			json.NewEncoder(w).Encode(response)
 		default:
 			w.WriteHeader(404)
 		}
@@ -131,7 +153,7 @@ func oidcAttempt(t *testing.T, f *fakeIDP, r *UserResolver, changes map[string]a
 	}
 	code := randomToken()
 	f.mu.Lock()
-	f.codes[code] = fakeLogin{nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), changes: changes, wrongKey: wrongKey}
+	f.codes[code] = fakeLogin{nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), refresh: "must-not-be-retained", changes: changes, wrongKey: wrongKey}
 	f.mu.Unlock()
 	req := httptest.NewRequest("GET", "/api/auth/providers/company/callback?code="+code+"&state="+q.Get("state"), nil)
 	parsed := (&http.Response{Header: http.Header{"Set-Cookie": []string{cookie}}}).Cookies()

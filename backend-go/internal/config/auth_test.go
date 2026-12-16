@@ -16,6 +16,8 @@ func TestAuthConfigurationRejectsAmbiguity(t *testing.T) {
 		{"legacy", "version = 2", "version = 2\nmode = static"},
 		{"unknown-auth-field", "version = 2", "version = 2\nunknown = true"},
 		{"static-tls-bypass", "type = static", "type = static\ntrustAllCertificates = true"},
+		{"static-refresh", "type = static", "type = static\nrefreshEnabled = true"},
+		{"invalid-refresh-type", "type = static", "type = static\nrefreshEnabled = \"true\""},
 		{"invalid-tls-bypass-type", "type = static", "type = static\ntrustAllCertificates = \"yes\""},
 		{"bad-key", "Y2FnbmFyZC10ZXN0LWtleS0zMi1ieXRlcy0wMDAwMDA=", "weak"},
 		{"unknown-group", "groups = [engineering]", "groups = [missing]"},
@@ -92,6 +94,9 @@ func TestFullOIDCExamplesLoad(t *testing.T) {
 		c := loadFixture(t, file)
 		if len(c.Auth.Providers) != 2 || c.Auth.Providers[1].Type != "oidc" || len(c.Authorization.Bindings) == 0 {
 			t.Fatalf("incomplete example %s", file)
+		}
+		if c.Auth.Providers[1].RefreshEnabled != strings.Contains(file, "oidc-keycloak") {
+			t.Fatalf("unexpected refresh policy in %s", file)
 		}
 	}
 }

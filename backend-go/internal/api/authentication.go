@@ -72,6 +72,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?authError=sso_failed", http.StatusSeeOther)
 		return
 	}
+	s.resolver.ForgetSession(r)
 	w.Header().Add("Set-Cookie", s.resolver.SessionCookie(token))
 	slog.Info("authentication", "provider", r.PathValue("providerId"), "outcome", "success")
 	http.Redirect(w, r, target, http.StatusSeeOther)

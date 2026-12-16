@@ -195,6 +195,7 @@ type AuthProviderConfig struct {
 	ClientID             string              `json:"clientId,omitempty"`
 	ClientSecret         string              `json:"clientSecret,omitempty"`
 	TrustAllCertificates bool                `json:"trustAllCertificates,omitempty"`
+	RefreshEnabled       bool                `json:"refreshEnabled,omitempty"`
 	Scopes               []string            `json:"scopes,omitempty"`
 	GroupMappings        []GroupMapping      `json:"groupMappings,omitempty"`
 	StorageKeys          []StorageKeyMapping `json:"storageKeys,omitempty"`
