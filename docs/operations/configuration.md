@@ -53,7 +53,7 @@ A successful process serves `GET /api/health`. Stop it after confirming startup,
 
 ## Change Management
 
-Configuration is read at process start; hot reload is not supported. Roll the backend after changing provider, account, root, authorization, or appearance configuration. File openers are compiled into the frontend and have no runtime configuration section. Because browser sessions are stateless encrypted cookies, rotating the protection key invalidates existing sessions.
+Configuration is read at process start; hot reload is not supported. Roll the backend after changing provider, account, root, authorization, or appearance configuration. File openers are compiled into the frontend and have no runtime configuration section. Rotating the cookie protection key invalidates existing sessions. A restart also discards any process-local OIDC renewal grants.
 
 Treat these changes as a deployment:
 

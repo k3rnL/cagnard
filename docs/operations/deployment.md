@@ -83,7 +83,7 @@ Do not impose a proxy body-size limit below the intended maximum file size. Pres
 
 ## Scaling Limits
 
-The request API is stateless, but active tasks are held in backend memory. A backend restart loses active task state, and replicas do not share the queue, authenticated download URLs, or upload manifests. Until a durable task store is introduced, use one backend replica. If multiple replicas are unavoidable, configure session affinity so task creation, polling, and streaming reach the same process. Provider data already written remains in the provider.
+The backend holds active tasks and optional [OIDC renewal grants](../guides/oidc.md#automatic-session-renewal) in memory. Renewable sessions require a single backend or session affinity from the callback onward. A restart requires those users to sign in again. A backend restart loses active task state, and replicas do not share the queue, authenticated download URLs, or upload manifests. Until a durable task store is introduced, use one backend replica. If multiple replicas are unavoidable, configure session affinity so task creation, polling, and streaming reach the same process. Provider data already written remains in the provider.
 
 ## Production Checklist
 

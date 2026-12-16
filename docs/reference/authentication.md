@@ -83,7 +83,8 @@ Treat the result as sensitive configuration. Restart after updating it; the old 
 | `issuer` | Exact trusted issuer URL. HTTPS except the explicit loopback exception. |
 | `clientId`, `clientSecret` | Confidential backend client credentials. Use required environment substitution for the secret. |
 | `trustAllCertificates` | Optional boolean, default `false`, available from v0.12.1. `true` skips TLS certificate-chain and hostname verification for this provider's discovery, token and signing-key requests. HTTPS and OIDC validation remain required. Emits a startup warning; changing it requires fresh login. Prefer installing a trusted CA. See [both self-signed certificate methods](../guides/oidc.md#self-signed-certificates-and-private-cas). |
-| `scopes[]` | Requested scopes; `openid` is always included. Request only needed claims. No refresh flow. |
+| `scopes[]` | Requested scopes; `openid` is always included. Request only needed claims. |
+| `refreshEnabled` | Optional boolean, default `false`. Enable [request-driven renewal](../guides/oidc.md#automatic-session-renewal) with a process-local refresh token and a fixed application deadline. Requires a single backend or session affinity. |
 | `groupMappings[]` | Provider-scoped mapping objects, described below. |
 | `storageKeys[]` | Optional `{ subject, storageKey }` assignments for deliberately reassigning existing homes. No automatic email linking. |
 

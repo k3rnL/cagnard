@@ -22,6 +22,7 @@ type UserResolver struct {
 	sessions      *SessionService
 	oidcMu        sync.Mutex
 	oidcProviders map[string]*oidcRuntime
+	renewals      renewalStore
 	clock         func() time.Time
 }
 
@@ -79,6 +80,9 @@ func (r *UserResolver) revision(p config.AuthProviderConfig, verifier string) st
 	if p.TrustAllCertificates {
 		data = append(data, []byte("\ntrustAllCertificates=true")...)
 	}
+	if p.RefreshEnabled {
+		data = append(data, []byte("\nrefreshEnabled=true")...)
+	}
 	mac := hmac.New(sha256.New, PurposeKey(r.cfg, "identity-revision"))
 	mac.Write(data)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -133,7 +137,13 @@ func (r *UserResolver) Authenticate(req *http.Request) (RequestIdentity, *Failur
 	if err != nil {
 		return RequestIdentity{}, invalidSession()
 	}
-	e, f := r.sessions.Verify(cookie.Value)
+	var e sessionEvidence
+	var f *Failure
+	if handle, renewable := strings.CutPrefix(cookie.Value, renewalPrefix); renewable {
+		e, f = r.renewedEvidence(req.Context(), handle)
+	} else {
+		e, f = r.sessions.Verify(cookie.Value)
+	}
 	if f != nil {
 		return RequestIdentity{}, f
 	}

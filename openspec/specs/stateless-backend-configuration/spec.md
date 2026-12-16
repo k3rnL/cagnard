@@ -26,7 +26,7 @@ Cagnard SHALL avoid storing required user, session, provider, or access-control 
 
 #### Scenario: Scale backend replicas
 - **WHEN** multiple backend replicas run with the same configuration
-- **THEN** each replica SHALL authorize and route requests consistently without sharing application database state
+- **THEN** each replica SHALL apply the same authorization policy without sharing application database state. Opt-in OIDC renewal SHALL require affinity to the process holding the grant
 
 ### Requirement: External identity provider authentication
 Cagnard SHALL support configured OIDC providers through a validated browser authorization-code flow and common application sessions without requiring a local user database.
@@ -182,7 +182,7 @@ Cagnard SHALL require externalized cryptographic key material for authenticated-
 
 #### Scenario: Configure session lifetime
 - **WHEN** a positive session lifetime is configured
-- **THEN** it SHALL bound the absolute application session lifetime without silent renewal
+- **THEN** it SHALL bound the absolute application session lifetime even when OIDC evidence is renewed
 
 ### Requirement: Stateless appearance configuration
 Cagnard SHALL support optional application appearance defaults through HOCON configuration without requiring persistent backend state.

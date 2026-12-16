@@ -3,9 +3,11 @@ package authn
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -84,7 +86,19 @@ func (r *UserResolver) oidcProvider(ctx context.Context, p config.AuthProviderCo
 	}
 	// Explicit operator exception, isolated from all other providers and clients.
 	transport.TLSClientConfig.InsecureSkipVerify = p.TrustAllCertificates
-	client := &http.Client{Timeout: 8 * time.Second, Transport: boundedTransport{transport, r.cfg.Auth.AllowInsecureLoopback, p.ID}}
+	client := &http.Client{
+		Timeout: 8 * time.Second, Transport: boundedTransport{transport, r.cfg.Auth.AllowInsecureLoopback, p.ID},
+		// Never resend an authorization code, client secret or refresh token across a redirect.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if via[0].Method == http.MethodPost {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("too many OIDC redirects")
+			}
+			return nil
+		},
+	}
 	// JWKS fetches retain a cancellable request context and the bounded client.
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, client), p.Issuer)
 	if err != nil {
@@ -201,56 +215,93 @@ func (r *UserResolver) CompleteOIDC(req *http.Request, providerID string) (token
 	if e != nil {
 		return "", "", diagnoseOIDC("token_exchange", e)
 	}
-	raw, ok := exchanged.Extra("id_token").(string)
-	if !ok || len(raw) > 128*1024 {
-		return fail("token_exchange", "id_token_missing_or_too_large")
-	}
-	verified, e := rt.provider.Verifier(&oidc.Config{ClientID: p.ClientID, SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256, oidc.PS256}}).Verify(ctx, raw)
+	identity, e := r.verifyOIDC(ctx, p, rt, exchanged, t.Nonce, nil)
 	if e != nil {
-		return "", "", diagnoseOIDC("id_token", e)
+		return "", "", e
+	}
+	token, e = r.sessions.Issue(identity.evidence)
+	if e != nil {
+		return fail("session", "cookie_encode_failed")
+	}
+	deadline := identity.evidence.IssuedAt + r.cfg.Auth.Session.TTLSeconds
+	if p.RefreshEnabled && exchanged.RefreshToken != "" && identity.evidence.ExpiresAt < deadline {
+		token, e = r.startRenewal(identity, &c, rt, exchanged.RefreshToken, t.Nonce, deadline)
+		if e != nil {
+			return "", "", e
+		}
+	}
+	return token, t.ReturnTo, nil
+}
+
+// Bind refresh responses to the original audience and authorized party without
+// retaining the full token or arbitrary claims in the session.
+type oidcIdentity struct {
+	evidence sessionEvidence
+	audience [sha256.Size]byte
+	hasAZP   bool
+}
+
+func (r *UserResolver) verifyOIDC(ctx context.Context, p config.AuthProviderConfig, rt *oidcRuntime, exchanged *oauth2.Token, nonce string, prior *oidcIdentity) (oidcIdentity, error) {
+	raw, ok := exchanged.Extra("id_token").(string)
+	if !ok || raw == "" || len(raw) > 128*1024 {
+		return oidcIdentity{}, oidcError("token_exchange", "id_token_missing_or_too_large")
+	}
+	verified, e := rt.provider.Verifier(&oidc.Config{ClientID: p.ClientID, Now: r.clock, SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256, oidc.PS256}}).Verify(ctx, raw)
+	if e != nil {
+		return oidcIdentity{}, diagnoseOIDC("id_token", e)
 	}
 	if verified.Issuer != p.Issuer {
-		return fail("id_token", "issuer_mismatch")
-	}
-	if !equalSecret(verified.Nonce, t.Nonce) {
-		return fail("id_token", "nonce_mismatch")
+		return oidcIdentity{}, oidcError("id_token", "issuer_mismatch")
 	}
 	if safeLength(verified.Subject, 512) != nil {
-		return fail("id_token", "subject_invalid")
+		return oidcIdentity{}, oidcError("id_token", "subject_invalid")
 	}
 	var claims map[string]any
 	if verified.Claims(&claims) != nil {
-		return fail("claims", "invalid_claims")
+		return oidcIdentity{}, oidcError("claims", "invalid_claims")
+	}
+	// OIDC Core 12.2 allows a refresh response to omit nonce. If present
+	// it must still be the nonce from the original authorization request.
+	if _, present := claims["nonce"]; (prior == nil || present) && !equalSecret(verified.Nonce, nonce) {
+		return oidcIdentity{}, oidcError("id_token", "nonce_mismatch")
 	}
 	azp, hasAZP := claims["azp"]
 	if (len(verified.Audience) > 1 && !hasAZP) || (hasAZP && azp != p.ClientID) {
-		return fail("id_token", "authorized_party_mismatch")
+		return oidcIdentity{}, oidcError("id_token", "authorized_party_mismatch")
+	}
+	slices.Sort(verified.Audience)
+	audience, _ := json.Marshal(verified.Audience)
+	binding := sha256.Sum256(audience)
+	now := r.clock().Unix()
+	issuedAt := now
+	if prior != nil {
+		if verified.Subject != prior.evidence.Subject || binding != prior.audience || hasAZP != prior.hasAZP {
+			return oidcIdentity{}, oidcError("id_token", "identity_changed")
+		}
+		issuedAt = prior.evidence.IssuedAt
 	}
 	// Group evidence comes only from the validated ID token. UserInfo is intentionally
 	// unused, avoiding ambiguous subject correlation and an additional token-bearing call.
 	evidenceClaims, e := selectedClaims(claims, p.GroupMappings)
 	if e != nil {
-		return fail("claims", "mapped_claim_invalid_or_too_large")
+		return oidcIdentity{}, oidcError("claims", "mapped_claim_invalid_or_too_large")
 	}
 	name, _ := claims["name"].(string)
 	if len(name) > 256 {
-		return fail("claims", "display_name_too_large")
+		return oidcIdentity{}, oidcError("claims", "display_name_too_large")
 	}
-	now := r.clock().Unix()
-	exp := now + r.cfg.Auth.Session.TTLSeconds
-	if verified.Expiry.Unix() < exp {
-		exp = verified.Expiry.Unix()
+	exp := min(issuedAt+r.cfg.Auth.Session.TTLSeconds, verified.Expiry.Unix())
+	evidence := sessionEvidence{
+		Version: 2, ProviderID: p.ID, Issuer: p.Issuer, Subject: verified.Subject,
+		DisplayName: name, Revision: r.revision(p, ""), Claims: evidenceClaims,
+		IssuedAt: issuedAt, ExpiresAt: exp,
 	}
-	evidence := sessionEvidence{Version: 2, ProviderID: p.ID, Issuer: p.Issuer, Subject: verified.Subject, DisplayName: name, Revision: r.revision(p, ""), Claims: evidenceClaims, IssuedAt: now, ExpiresAt: exp}
 	if _, f := r.Resolve(RequestIdentity{&evidence}); f != nil {
-		return fail("session", "identity_rejected")
+		return oidcIdentity{}, oidcError("session", "identity_rejected")
 	}
-	token, e = r.sessions.Issue(evidence)
-	if e != nil {
-		return fail("session", "cookie_encode_failed")
-	}
-	return token, t.ReturnTo, nil
+	return oidcIdentity{evidence: evidence, audience: binding, hasAZP: hasAZP}, nil
 }
+
 func claimAt(claims map[string]any, pointer string) any {
 	var current any = claims
 	for _, part := range strings.Split(strings.TrimPrefix(pointer, "/"), "/") {

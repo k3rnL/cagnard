@@ -64,6 +64,14 @@ sequenceDiagram
 
 Failure never creates a partial identity. The callback clears the transaction and returns a safe error; see [OIDC troubleshooting](../guides/oidc.md#troubleshooting). Static login reaches the same session and authorization path after password verification.
 
+### Optional OIDC renewal
+
+When a provider enables `refreshEnabled` and issues a refresh token that can be useful before the application deadline, the backend issues an encrypted random handle. Each process holds up to 4,096 renewable sessions with refresh tokens up to 16 KiB each. Admission fails when the store is full. Expiry timers remove idle entries without contacting the IdP. Logout and successful replacement logins remove the previous grant.
+
+Protected requests serialize refresh per handle in the final tenth of the current ID-token lifetime, capped at 30 seconds before expiry. The backend finishes any in-flight rotation within a bounded timeout even if the initiating request disconnects. It checks the handle again before returning evidence. Other tabs share the result through the same cookie.
+
+The backend applies the login verifier to every new ID token, checks the original subject, audience and authorized party, and validates the original nonce if returned. It replaces the bounded claim snapshot and honors refresh token rotation. A permanent failure discards the grant. A transient exchange failure backs off for five seconds and returns HTTP 503 once the previous evidence expires. An expired ID token never authorizes work. Existing requests and tasks retain their original evidence and deadlines.
+
 ## Request boundary
 
 Only health, appearance, provider discovery, login/logout, OIDC start, and OIDC callback routes are public. New API routes inherit authentication unless deliberately added to the allowlist. Structured-data configuration is protected. Arbitrary bearer credentials are rejected, including old Cagnard bearer sessions.
